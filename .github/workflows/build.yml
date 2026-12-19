@@ -1,0 +1,71 @@
+name: Build installer
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install what the app needs
+        run: |
+          python -m pip install -r requirements.txt -r requirements-voice.txt pyinstaller
+          python -c "from faster_whisper import download_model; download_model('small', output_dir='whisper-small')"
+      - name: Build the program
+        run: |
+          pyinstaller --noconfirm --windowed --name Moawin --icon installer/moawin.ico --paths . `
+            --collect-submodules moawin --collect-data faster_whisper --collect-all ctranslate2 `
+            --collect-all sounddevice --add-data "whisper-small;whisper-small" installer/start.py
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Check the built program
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$PWD\speech.wav"); $s.Speak("Open the calculator"); $s.Dispose()
+          $p = Start-Process dist\Moawin\Moawin.exe -ArgumentList "--selftest","$PWD\report.txt","$PWD\speech.wav" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); "timed out"; exit 1 }
+          Get-Content report.txt -Encoding utf8
+          if ($p.ExitCode) { exit 1 }
+      - name: Build the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $v = if ($env:GITHUB_REF_NAME -match '^v(.+)') { $Matches[1] } else { '0.0.0' }
+          & $iscc "/DVersion=$v" installer\moawin.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install it and check the installed copy
+        run: |
+          Start-Process out\MoawinSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Moawin\Moawin.exe"
+          $p = Start-Process $exe -ArgumentList "--selftest","$PWD\installed.txt","$PWD\speech.wav" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); "timed out"; exit 1 }
+          Get-Content installed.txt -Encoding utf8
+          if ($p.ExitCode) { exit 1 }
+          "{0:N0} MB installer, {1:N0} MB installed" -f ((Get-Item out\MoawinSetup.exe).Length/1MB), ((Get-ChildItem "$env:LOCALAPPDATA\Programs\Moawin" -Recurse | Measure-Object Length -Sum).Sum/1MB)
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME out\MoawinSetup.exe INSTALL.md --title "معاون $env:GITHUB_REF_NAME" --notes "نزّل MoawinSetup.exe وافتحه. الدليل في INSTALL.md."
+      - name: Leave the result on the build-log branch
+        if: always()
+        run: |
+          $d = "$env:RUNNER_TEMP\log"; New-Item -ItemType Directory $d | Out-Null
+          "ref: $env:GITHUB_REF_NAME`nresult: ${{ job.status }}`nrun: $env:GITHUB_RUN_ID" | Out-File "$d\status.txt" -Encoding utf8
+          if (Test-Path out\MoawinSetup.exe) { "size: $((Get-Item out\MoawinSetup.exe).Length)`nsha256: $((Get-FileHash out\MoawinSetup.exe).Hash)" | Add-Content "$d\status.txt" }
+          foreach ($f in 'report.txt','installed.txt') { if (Test-Path $f) { Copy-Item $f $d } }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:${{ github.token }}"))
+          Set-Location $d
+          git init -q -b build-log; git add .
+          git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Result of $env:GITHUB_REF_NAME"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push -qf "https://github.com/$env:GITHUB_REPOSITORY" build-log
