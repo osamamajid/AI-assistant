@@ -2,7 +2,9 @@
 
 تكتب أو تقول ما تريد، فيرى معاون الشاشة وينفّذ بنفسه: ينقر ويكتب ويتنقل بين البرامج وينظّم الملفات. يعمل مجانًا بنموذج رؤية على جهازك عبر LM Studio أو Ollama، أو بنموذج Claude لدقة أعلى.
 
-**للتثبيت على ويندوز:** نزّل `MoawinSetup.exe` من صفحة Releases واتبع [دليل التثبيت](INSTALL.md). لا تحتاج إلى Python.
+**للتثبيت على ويندوز:** نزّل `MoawinSetup.exe` من [صفحة التنزيل](https://github.com/osamamajid/AI-assistant/releases/latest) واتبع [دليل التثبيت](INSTALL.md). لا تحتاج إلى Python.
+
+**فيديو شرح:** [moawin-demo.mp4](moawin-demo.mp4) (محاكاة مُسرّعة للاستخدام).
 
 ## الواجهة
 
