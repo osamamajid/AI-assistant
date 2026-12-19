@@ -30,7 +30,14 @@ def selftest(report: str, wav: str | None) -> int:
         model = voice._model()
         if not wav:
             return "loaded"
-        segments, _ = model.transcribe(wav, language="en", vad_filter=True)
+        # Hand over plain samples, as the microphone does
+        import wave
+
+        import numpy as np
+        with wave.open(wav) as w:
+            rate, sound = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32768
+        sound = np.interp(np.arange(0, len(sound) / rate, 1 / 16000), np.arange(len(sound)) / rate, sound)
+        segments, _ = model.transcribe(sound.astype("float32"), language="en", vad_filter=True)
         text = " ".join(s.text for s in segments).strip()
         assert "calculator" in text.lower(), text
         return text
