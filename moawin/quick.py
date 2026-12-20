@@ -58,9 +58,16 @@ APPS = {
     "كروم|جوجل كروم|قوقل كروم|chrome|google chrome": ("Google Chrome", "https://www.google.com"),
     "ايدج|إيدج|edge|microsoft edge": ("Microsoft Edge", "https://www.google.com"),
     "المتصفح|الانترنت|browser": (None, "https://www.google.com"),
-    "وورد|الوورد|word": ("Word", None),
-    "اكسل|إكسل|excel": ("Excel", None),
-    "باوربوينت|بوربوينت|powerpoint": ("PowerPoint", None),
+    "وورد|الوورد|ورد|word|microsoft word": ("Word", "https://docs.google.com/document"),
+    "اكسل|إكسل|اكسيل|excel": ("Excel", "https://docs.google.com/spreadsheets"),
+    "باوربوينت|بوربوينت|باور بوينت|powerpoint|ppt": ("PowerPoint", "https://docs.google.com/presentation"),
+    "اوفيس|أوفيس|office|microsoft office": (None, "https://www.office.com"),
+    "اوتلوك|آوتلوك|outlook": ("Outlook (classic)", "https://outlook.live.com"),
+    "ون نوت|وننوت|onenote": ("OneNote for Windows 10", "https://www.onenote.com/notebooks"),
+    "تيمز|مايكروسوفت تيمز|teams": ("Microsoft Teams", "https://teams.microsoft.com"),
+    "كيرسر|كورسر|cursor": ("Cursor", None),
+    "سلة المحذوفات|المحذوفات|recycle bin": (None, "shell:RecycleBinFolder"),
+    "هذا الكمبيوتر|جهاز الكمبيوتر|هذا الجهاز|my computer|this pc": (None, "shell:MyComputerFolder"),
     "تيليجرام|تلجرام|تليجرام|تلكرام|telegram": ("Telegram", "https://web.telegram.org"),
     "واتساب|واتس اب|الواتس|whatsapp": ("WhatsApp", "https://web.whatsapp.com"),
     "الإعدادات|اعدادات ويندوز|settings": ("Settings", "ms-settings:"),
@@ -72,7 +79,7 @@ APPS = {
     "الساعة|المنبه|clock": ("Clock", "ms-clock:"),
     "المتجر|store|microsoft store": ("Microsoft Store", "ms-windows-store:"),
     "مستكشف الملفات|الملفات|file explorer|explorer": ("File Explorer", "explorer.exe"),
-    "فيجوال ستوديو كود|في اس كود|vs code|visual studio code": ("Visual Studio Code", None),
+    "فيجوال ستوديو كود|فيجوال ستوديو|في اس كود|vs code|vscode|vs cod|vocode|visual studio code": ("Visual Studio Code", None),
     "موجه الأوامر|command prompt|cmd": ("Command Prompt", "cmd.exe"),
 }
 SITES = {
@@ -84,6 +91,11 @@ SITES = {
     "تويتر|اكس|twitter": "https://x.com",
     "تيك توك|tiktok": "https://www.tiktok.com",
     "خرائط جوجل|الخرائط|google maps|maps": "https://maps.google.com",
+    "تقويم جوجل|جوجل كالندر|google calendar": "https://calendar.google.com/calendar/r/agenda",
+    "جوجل درايف|قوقل درايف|درايف|google drive": "https://drive.google.com",
+    "جوجل دوكس|مستندات جوجل|google docs": "https://docs.google.com/document",
+    "جوجل شيت|جوجل شيتس|جداول جوجل|google sheets": "https://docs.google.com/spreadsheets",
+    "جوجل سلايدز|عروض جوجل|google slides|google ppt": "https://docs.google.com/presentation",
     "ويكيبيديا|wikipedia": "https://ar.wikipedia.org",
     "github|جيت هاب": "https://github.com",
 }
@@ -241,9 +253,27 @@ _WORDS = ((_any("مقسوم على", "تقسيم على", "تقسيم", "قسم�
           (_any("زائد", "جمع", "plus"), "+"), (_any("ناقص", "طرح", "minus"), "-"))
 
 
+_ONES = {fold(w): n for n, words in enumerate((
+    "", "واحد واحدة", "اثنين اثنان", "ثلاث ثلاثة", "أربع أربعة", "خمس خمسة", "ست ستة", "سبع سبعة", "ثمان ثماني ثمانية",
+    "تسع تسعة", "عشر عشرة", "احدعش", "اثنعش", "ثلطعش", "اربعطعش", "خمسطعش", "ستطعش", "سبعطعش", "ثمنطعش", "تسعطعش")) for w in words.split()}
+_TENS = {fold(w): n * 10 for n, words in enumerate((
+    "", "", "عشرين عشرون", "ثلاثين ثلاثون", "أربعين أربعون", "خمسين خمسون", "ستين ستون", "سبعين سبعون", "ثمانين ثمانون",
+    "تسعين تسعون", "مية مئة مائة")) for w in words.split()}
+_SPOKEN = re.compile(rf"(?<!\w)(?:({_any(*_ONES)})(?:\s+({_any('عشر', 'عشرة')})|\s+و\s?({_any(*_TENS)}))?|({_any(*_TENS)}))(?!\w)")
+
+
+def digits(text: str) -> str:
+    """Numbers said in words, up to 100 -> digits: 'أربعة وعشرين' -> '24'."""
+    def number(m):
+        one, teen, ten, alone = m.groups()
+        return str(_TENS[alone] if alone else _ONES[one] + (10 if teen else _TENS[ten] if ten else 0))
+
+    return _SPOKEN.sub(number, fold(text))
+
+
 def expression(text: str) -> str | None:
     """'15% من 2400' or '15 ضرب 24' -> a plain expression, or None if it is not one."""
-    s = fold(text)
+    s = digits(text)
     s = re.sub(_any("بالمئة", "بالمائة", "بالمية", "في المئة", "في المية", "percent"), "%", s)
     for words, sign in _WORDS:
         s = re.sub(rf"(?<![^\W\d]){words}(?![^\W\d])", sign, s)
@@ -314,7 +344,7 @@ _CALC = _any("احسب لي", "احسبلي", "احسب", "حسب", "كم يسا
 _FIND = _any("ابحث لي عن", "ابحث عن", "ابحث", "دور على", "search for", "search")
 _TYPE = _any("اكتب", "type", "write")
 _START = _any("افتح", "شغل", "احسب", "ابحث", "اكتب", "ارفع", "اخفض", "اكتم", "أغلق", "صغر", "التقط", "اضغط", "ابدأ", "ذكرني",
-              "رتب", "نظم", "سجل", "انتقل", "اقفل", "كبر",               "open", "calculate", "compute", "search", "type", "write")
+              "رتب", "نظم", "سجل", "انتقل", "اقفل", "كبر", "أنشئ", "أرسل إشعار", "سوي", "open", "create", "calculate", "compute", "search", "type", "write")
 _SPLIT = re.compile(rf"\s*(?:[،,.]\s*)?(?:{_any('ثم', 'وبعدين', 'بعدين', 'وبعدها', 'then', 'and then')}\s+و?|"
                     rf"\bو\s?|\band\s+|[،,.]\s+)(?={_START})")
 # "Write a message to..." is a task to carry out, not text to type as is
@@ -349,7 +379,16 @@ _KEYS = {  # whole phrase -> (label, keys, presses)
 
 
 HELP = """أنفّذ هذه فورًا:
-افتح: برنامج أو موقع أو مجلد أو ملف («افتح ملف السيرة»)
+افتح: برنامج أو موقع أو مجلد أو ملف («افتح ملف السيرة»، «افتح مجلد العقود»، «افتح القرص D»)
+افتح وورد أو اكسل أو بوربوينت، افتح مشروع المتجر في VS Code
+أنشئ مجلد العقود في المستندات، أنشئ ملف وورد اسمه التقرير واكتب فيه ...
+أنشئ جدول اكسل، أنشئ عرض تقديمي، أنشئ مستند جوجل
+أرسل إشعار الاجتماع بدأ
+أين أنا، انسخ موقعي، الطريق إلى المطار، أقرب صيدلية
+افتح تقويم جوجل، أضف اجتماع غدا الساعة 5 في تقويم جوجل
+اكتب لأحمد في واتساب: سأتأخر، ثم: أرسل الرسالة. احفظ رقم أحمد 07701234567
+ابدأ الإملاء أو «إملاء في وورد»، وللإنهاء: انتهى الإملاء
+درّب صوتي (لأفهم كلامك أفضل)
 احسب 15% من 2400
 ابحث عن طقس بغداد، ابحث عن ملف العقد
 رتب التنزيلات، ثم «تراجع عن الترتيب» للرجوع
@@ -562,9 +601,9 @@ def _clause(raw: str, after_calc: bool) -> tuple[Step, str] | None:
     if re.fullmatch(_any("كم الساعة", "كم الساعة الآن", "الساعة كم", "what time is it"), whole):
         return Step("الوقت", lambda _s: f"الساعة الآن {datetime.datetime.now():%H:%M}", "wait"), "time"
 
-    from . import daily, office
+    from . import daily, desk, office, talk, train
 
-    got = office.parse(raw) or daily.parse(raw)
+    got = train.parse(whole) or talk.parse(raw) or desk.parse(raw) or office.parse(raw) or daily.parse(raw)
     if got:
         return got
     for pattern, (label, fn, name) in _SAY.items():
@@ -644,27 +683,85 @@ def _clause(raw: str, after_calc: bool) -> tuple[Step, str] | None:
 # Words the recognizer often gets one letter wrong
 _HEARD = {fold(w): w for w in ("الصوت", "السطوع", "الحاسبة", "المفكرة", "التنزيلات", "المستندات", "النافذة", "التبويب",
                                "يوتيوب", "الفيديو", "الصفحة", "البطارية", "الشاشة", "مواعيدي", "ايميلاتي", "متابعاتي",
-                               "تذكيراتي", "ملاحظاتي", "روتيناتي", "الساعة", "افتح", "اخفض", "ابحث", "ذكرني")}
+                               "تذكيراتي", "ملاحظاتي", "روتيناتي", "الساعة", "افتح", "اخفض", "ابحث", "ذكرني",
+                               "مجلد", "إشعار", "صيدلية", "تقويم", "تقديمي", "جوجل", "اكسل", "بوربوينت", "افتحلي", "اجتماع",
+                               "واتساب", "الإملاء", "موقعي")}
+# What the recognizer really wrote for these words in tests with a noisy microphone
+_HEARD_AS = {fold(k): v for k, v in {"اكتح": "افتح", "اتتح": "افتح", "اتحلي": "افتحلي", "التحلي": "افتحلي", "أنشأ": "أنشئ",
+                                     "مدلد": "مجلد", "سنو": "شنو", "شنوا": "شنو"}.items()}
 
 
 def _mend(text: str) -> str:
     """Replace misheard command words by the nearest known one."""
     text = re.sub(r"\b(و?اكتب)[.،:]\s+", r"\1 ", text)  # a pause after "write" comes back as a full stop
     text = re.sub(r"\bوحسب(?=\s+\d)", "واحسب", text)  # "and compute" loses its first letter when spoken fast
-    out = []
+    from . import train
+
+    out, learned = [], {**_HEARD_AS, **train.fixes()}
     for word in text.split(" "):
         bare = re.sub(r"\W", "", fold(word))
+        if bare in learned:
+            out.append(learned[bare])
+            continue
         near = difflib.get_close_matches(bare, _HEARD, 1, 0.8) if len(bare) >= 4 and bare not in _HEARD else ()
         out.append(_HEARD[near[0]] if near else word)
     return " ".join(out)
 
 
+# Iraqi and other spoken forms -> the wording of the commands. Tried only when a request is not understood as it is.
+_DIALECT = [(re.compile(rf"(^|\s(?:{_any('ثم', 'بعدين', 'وبعدين')})\s+|\sو)(?:{_any(*said.split('|'))})(?!\w)"), fold(means))
+            for said, means in {
+    "اريدك|اريد منك|اريدك ان|اريد|اريد ان|تكدر|تقدر|هسه|هسة|يلا|عيني|حبيبي|اخوي|خوية|بدي|عايز|عاوز": "",
+    "شنو مواعيدي اليوم|شنو عندي مواعيد اليوم": "مواعيد اليوم",
+    "شنو مواعيدي|شنو هي مواعيدي|شنو عندي مواعيد|شكو عندي مواعيد|وش مواعيدي|ايش مواعيدي|شو مواعيدي": "مواعيدي",
+    "بيش الساعة|الساعة بيش|شكد الساعة|الساعة شكد|شكد صارت الساعة|كم صارت الساعة": "كم الساعة",
+    "شكد البطارية|شكد الشحن|شكد باقي شحن|شكد بقى شحن": "كم البطارية",
+    "شنو التاريخ|شنو تاريخ اليوم|شكد التاريخ": "ما التاريخ",
+    "وين اني|اني وين|وين احنا|وين موقعي|شنو موقعي": "اين انا",
+    "طفي الحاسبة|طفيلي الحاسبة|طفي الجهاز|طفي الكمبيوتر|طفي اللابتوب": "اطفئ الكمبيوتر",
+    "رستر الحاسبة|رستر الجهاز|سوي رستر|سوي ريستارت": "اعد تشغيل الكمبيوتر",
+    "افتحلي|فتحلي|تفتح|تفتحلي|تفتح لي|فتح لي": "افتح",
+    "سد|سدلي|سد لي|تسد|سكر|سكرلي|تسكر|تغلق|اغلقلي": "اغلق",
+    "اكتبلي|كتبلي|تكتب|تكتبلي|تكتب لي": "اكتب", "تحسب|تحسبلي|حسبلي": "احسب",
+    "دورلي|دور لي|دورلي على|دور لي على|دورلي عن|تدور|تدور على|تدورلي على|تبحث عن|ابحثلي عن": "ابحث عن",
+    "شغللي|شغلي|تشغل|تشغللي": "شغل", "تسوي|تسويلي|تسوي لي|اعمللي|تعمل لي|تنشئ": "انشئ",
+    "دزلي|دز|تدز|طرش|ترسل|ترسللي": "ارسل", "تذكرني|ذكريني": "ذكرني", "ضيف|ضيفلي|تضيف|ضيف لي": "اضف",
+    "سجللي|تسجل|تسجللي": "سجل", "صورلي الشاشة|صور لي الشاشة|تصور الشاشة": "صور الشاشة",
+    "عليلي الصوت|علي صوت|ارفعلي الصوت|ترفع الصوت": "ارفع الصوت",
+    "نصي الصوت|نصيلي الصوت|نصي صوت|وطيلي الصوت|تنصي الصوت": "اخفض الصوت",
+    "علي السطوع|زيدلي السطوع|زيد الاضاءة|علي الاضاءة": "ارفع السطوع",
+    "نصي السطوع|نصي الاضاءة|قلل الاضاءة": "اخفض السطوع",
+}.items()]
+
+
+def dialect(text: str) -> str:
+    """Put the first words of each request into the usual wording."""
+    for _ in range(3):  # 'اريدك هسه تفتح' takes a few rounds
+        before = text
+        for pattern, means in _DIALECT:
+            m = pattern.search(fold(text))
+            if m:
+                rest = text[m.end():]
+                text = text[:m.end(1)] + (means + rest if means else rest.lstrip())
+        if text == before:
+            break
+    text = text.strip()
+    m = re.search(rf"(?<!\w)(?:ورا|وره)(?=\s+(?:\d|{_any('ساعة', 'نص', 'ربع', 'دقيقة')}))", fold(text))
+    return text[:m.start()] + "بعد" + text[m.end():] if m else text
+
+
 def plan(text: str, depth: int = 0) -> list[Step] | None:
-    """The steps for a request; when it is not understood, try again with misheard words mended."""
+    """The steps for a request; when it is not understood, try again in other wordings."""
     steps = _plan(text, depth)
     if steps is None and not depth:
-        mended = _mend(clean(text))
-        steps = _plan(mended, depth) if mended != clean(text) else None
+        raw = clean(text)
+        tried = {raw}
+        for other in (_mend(raw), dialect(raw), dialect(_mend(raw)), _mend(dialect(raw))):
+            if other and other not in tried:
+                tried.add(other)
+                steps = _plan(other, depth)
+                if steps:
+                    break
     return steps
 
 
@@ -676,12 +773,12 @@ def _plan(text: str, depth: int) -> list[Step] | None:
     m = re.search(rf"[\s،,]+{_POLITE}[.!]?$", fold(raw))
     raw = raw[:m.start()] if m else raw
 
-    from . import daily, office
+    from . import daily, desk, office, talk
 
     ready = daily.whole_plan(raw, depth)
     if ready:
         return ready
-    whole_text = re.compile(f"(?:{_TYPE}|{_FIND}|{_REMIND}|{_NOTE})" + r"[\s:]|" + "|".join(office.FREE + daily.FREE))
+    whole_text = re.compile(f"(?:{_TYPE}|{_FIND}|{_REMIND}|{_NOTE})" + r"[\s:]|" + "|".join(office.FREE + daily.FREE + desk.FREE + talk.FREE))
     steps, kinds, kind = [], [], ""
     while raw:
         s = fold(raw)

@@ -18,10 +18,11 @@ from pathlib import Path
 WHISPER_MODEL = os.environ.get("MOAWIN_WHISPER", "small")  # tiny | base | small | medium
 # Steers the recognizer towards the wording of the commands
 ARABIC_HINT = ("افتح الآلة الحاسبة. احسب 15 ضرب 24. ابحث في يوتيوب عن وصفة. ارفع الصوت. اخفض الصوت. افتح المفكرة واكتب. "
-               "سجل موعد الطبيب غدا الساعة الخامسة. ما هي مواعيدي؟ رتب التنزيلات. ذكرني بعد 10 دقائق. التقط صورة للشاشة. أغلق النافذة.")
+               "سجل موعد الطبيب غدا الساعة الخامسة. ما هي مواعيدي؟ رتب التنزيلات. ذكرني بعد 10 دقائق. التقط صورة للشاشة. أغلق النافذة. أنشئ مجلد العقود. أنشئ ملف وورد. أرسل إشعار. أين أنا؟")
 # The installed app carries the speech model with it, so it never has to download one
 _BUNDLED = Path(getattr(sys, "_MEIPASS", "")) / "whisper-small"
-QUIETEST = 0.002  # some laptop microphones deliver speech at only 0.004 to 0.012
+QUIETEST: float | None = None  # see quietest(); some laptop microphones deliver speech at only 0.004 to 0.012
+_window = threading.local()  # how much sound the recognizer works through, in hundredths of a second
 _whisper = None
 _loading = threading.Lock()
 
@@ -30,11 +31,42 @@ def _model():
     global _whisper
     with _loading:
         if _whisper is None:
+            import faster_whisper.transcribe as inner
             from faster_whisper import WhisperModel
 
+            # Whisper always works through 30 s of sound, mostly silence here. A shorter window is about 3 times faster.
+            whole = getattr(inner.pad_or_trim, "whole", inner.pad_or_trim)
+
+            def pad(array, length=3000, **more):
+                return whole(array, min(length, getattr(_window, "size", 3000)), **more)
+
+            pad.whole = whole
+            inner.pad_or_trim = pad
             packed = getattr(sys, "frozen", False) and WHISPER_MODEL == "small" and _BUNDLED.is_dir()
-            _whisper = WhisperModel(str(_BUNDLED) if packed else WHISPER_MODEL, device="auto", compute_type="int8")
+            _whisper = WhisperModel(str(_BUNDLED) if packed else WHISPER_MODEL, device="auto", compute_type="int8",
+                                    cpu_threads=min(8, max(2, (os.cpu_count() or 4) // 2)))  # one for each real core
     return _whisper
+
+
+def _transcribe(audio, language: str, hint: str | None) -> list:
+    seconds = len(audio) / 16000
+    _window.size = int(min(30, max(10, seconds + 3))) * 100
+    try:
+        return list(_model().transcribe(audio, language=language, condition_on_previous_text=False, without_timestamps=True,
+                                        initial_prompt=hint)[0])
+    finally:
+        _window.size = 3000
+
+
+def quietest() -> float:
+    """The level below which sound is silence; training lowers it for a very quiet microphone."""
+    global QUIETEST
+    if QUIETEST is None:
+        from .extras import _load
+
+        saved = _load("voice.json", {}).get("quietest")
+        QUIETEST = saved if isinstance(saved, float) and 0.0004 <= saved <= 0.01 else 0.002
+    return QUIETEST
 
 
 def backend() -> str | None:
@@ -94,7 +126,7 @@ def _record(max_seconds: float = 20, silence_after: float = 1.2, rate: int = 160
             if i < 4:  # first 0.4 s: measure background noise
                 noise = level if noise is None else min(noise, level)
                 continue
-            if level > min(0.05, max(QUIETEST, (noise or 0) * 2)):
+            if level > min(0.05, max(quietest(), (noise or 0) * 2)):
                 spoke, quiet = True, 0.0
             elif spoke:
                 quiet += 0.1
@@ -103,6 +135,14 @@ def _record(max_seconds: float = 20, silence_after: float = 1.2, rate: int = 160
             elif i > 80:  # 8 s of nothing
                 break
     return _louder(np.concatenate(chunks)[:, 0]) if spoke else np.zeros(0, dtype="float32")
+
+
+def _sure(segment) -> bool:
+    """False for a guess. From noise alone the recognizer makes up one of the hint's commands, and it must not be run.
+
+    Measured: understood commands scored above -0.63 with little doubt that it was speech, room noise below -0.68.
+    """
+    return segment.avg_logprob > (-0.45 if segment.no_speech_prob > 0.5 else -0.65)
 
 
 def _listen_whisper(language: str, recorded) -> str:
@@ -114,9 +154,22 @@ def _listen_whisper(language: str, recorded) -> str:
         return ""
     lang = language.split("-")[0]
     # No voice filter: it threw away whole sentences from quiet microphones, and _record only returns speech
-    segments, _ = _model().transcribe(audio, language=lang, condition_on_previous_text=False,
-                                      initial_prompt=ARABIC_HINT if lang == "ar" else None)
-    return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.8 or s.avg_logprob > -0.7).strip()
+    segments = _transcribe(audio, lang, ARABIC_HINT if lang == "ar" else None)
+    return " ".join(s.text.strip() for s in segments if _sure(s)).strip()
+
+
+def hear_for_training() -> str | None:
+    """One sentence for train.py. When nothing is heard, listen once more for quieter speech."""
+    global QUIETEST
+    usual = quietest()
+    audio = _record()
+    if audio.size < 1600:
+        QUIETEST = max(0.0005, usual / 2)
+        audio = _record()
+        if audio.size < 1600:
+            QUIETEST = usual
+            return None
+    return " ".join(s.text.strip() for s in _transcribe(audio, "ar", ARABIC_HINT)).strip() or None
 
 
 def _listen_google(language: str) -> str:
@@ -140,6 +193,55 @@ def listen(language: str = "ar-SA", recorded=lambda: None) -> str:
     if b == "google":
         return _listen_google(language)
     raise RuntimeError("لا توجد مكتبة صوت. ثبّت: pip install faster-whisper sounddevice")
+
+
+# ---- dictation -------------------------------------------------------
+def _pieces(stopped, sounds, rate: int = 16000, patience: float = 45):
+    """Record without a gap, cut at pauses, and put each piece in the queue; None ends it."""
+    import numpy as np
+    import sounddevice as sd
+
+    block, chunks, quiet, levels, silent, spoke = int(rate * 0.1), [], 0, [], 0.0, 0
+    try:
+        with sd.InputStream(samplerate=rate, channels=1, dtype="float32", blocksize=block) as stream:
+            while not stopped() and silent < patience:
+                data, _ = stream.read(block)
+                level = _level(data)
+                levels = (levels + [level])[-100:]
+                loud = level > min(0.05, max(quietest(), sorted(levels)[len(levels) // 5] * 2))
+                chunks.append(data.copy())
+                silent = 0.0 if loud else silent + 0.1
+                quiet, spoke = (0, spoke + 1) if loud else (quiet + 1, spoke)
+                if not spoke:
+                    chunks = chunks[-4:]  # keep the start of the next word
+                elif quiet >= 7 or (len(chunks) > 120 and quiet >= 2) or len(chunks) > 220:
+                    if spoke >= 3:
+                        sounds.put(_louder(np.concatenate(chunks)[:, 0]))
+                    chunks, quiet, spoke = [], 0, 0
+            if spoke >= 3:
+                sounds.put(_louder(np.concatenate(chunks)[:, 0]))
+    except Exception as e:
+        sounds.put(e)
+    sounds.put(None)
+
+
+def dictation(stopped):
+    """Yield what is said, piece by piece, until stopped() or a long silence."""
+    import queue
+
+    sounds, over = queue.Queue(), threading.Event()
+    _model()
+    threading.Thread(target=_pieces, args=(lambda: over.is_set() or stopped(), sounds), daemon=True).start()
+    try:
+        while (audio := sounds.get()) is not None:
+            if isinstance(audio, Exception):
+                raise audio
+            text = " ".join(s.text.strip() for s in _transcribe(audio, "ar", None)
+                            if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+            if text:
+                yield text
+    finally:
+        over.set()
 
 
 # ---- wake word: "يا معاون افتح الآلة الحاسبة" -------------------------
@@ -177,7 +279,7 @@ def _utterances(muted, stopped, rate: int = 16000):
                     continue
                 level = _level(data)
                 levels = (levels + [level])[-50:]
-                loud = level > min(0.05, max(QUIETEST, sorted(levels)[len(levels) // 5] * 2))
+                loud = level > min(0.05, max(quietest(), sorted(levels)[len(levels) // 5] * 2))
                 if not chunks:
                     before = (before + [data.copy()])[-4:]
                     if loud:
@@ -199,8 +301,7 @@ def watch(language, muted, stopped, called) -> None:
     """Wait for the assistant's name until stopped(). called(rest) gets the words after it. Audio stays on this PC."""
     for audio in _utterances(muted, stopped):
         lang = language().split("-")[0]
-        segments, _ = _model().transcribe(audio, language=lang, condition_on_previous_text=False,
-                                          initial_prompt="يا معاون." if lang == "ar" else None)
+        segments = _transcribe(audio, lang, "يا معاون." if lang == "ar" else None)
         # drop what was guessed from noise
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0)
         rest = after_wake(text)

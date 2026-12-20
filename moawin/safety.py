@@ -25,6 +25,7 @@ DANGEROUS_TEXT = re.compile(
 )
 
 ALWAYS_ASK_TOOLS = {"delete_path": "حذف ملف أو مجلد", "send_email": "إرسال إيميل لا يمكن التراجع عنه",
+                    "send_message": "إرسال رسالة لا يمكن التراجع عنها",
                     "tidy": "نقل عدة ملفات دفعة واحدة",
                     "power": "سيُغلق كل ما هو مفتوح. احفظ عملك أولًا"}
 

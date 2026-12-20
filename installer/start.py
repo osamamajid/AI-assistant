@@ -64,7 +64,18 @@ def selftest(report: str, wav: str | None) -> int:
         anthropic.Anthropic(api_key="test")
         return anthropic.__version__
 
-    for name, fn in (("speech", speech_model), ("commands", commands), ("window", window), ("claude", claude)):
+    def new_files():
+        import pathlib
+        import tempfile
+
+        from moawin import newfile
+        where = pathlib.Path(tempfile.mkdtemp())
+        for make, name in ((newfile.word, "a.docx"), (newfile.excel, "a.xlsx"), (newfile.powerpoint, "a.pptx")):
+            make(where / name, "السلام عليكم")
+        return [p.stat().st_size for p in where.iterdir()]
+
+    for name, fn in (("speech", speech_model), ("commands", commands), ("window", window), ("claude", claude),
+                     ("new files", new_files)):
         check(name, fn)
     with open(report, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

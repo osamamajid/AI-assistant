@@ -10,7 +10,7 @@ import webbrowser
 
 from PIL import ImageTk
 
-from . import extras, focus, glass, secret, speech, voice
+from . import desk, extras, focus, glass, secret, speech, talk, train, voice
 from .agent import MODEL, Agent, Callbacks
 from .local_agent import LocalAgent, describe_engine
 
@@ -89,6 +89,9 @@ class App:
         speech.auto = bool(saved.get("speak"))
         self.wake = bool(saved.get("wake")) and self.can_listen
         self._wake_run = 0
+        train.tell = lambda text: self.log("note", text)
+        train.listening = talk.listening = self._training
+        train.stopped = talk.stopped = lambda: self.agent._stop.is_set()
         start = os.environ.get("MOAWIN_ENGINE") or saved.get("engine", "free")
         self.engine = start if start in ENGINES else "free"
 
@@ -216,6 +219,7 @@ class App:
     def _watch_reminders(self) -> None:
         for r in extras.due_reminders():
             self.log("claude", f"تذكير: {r['text']}")
+            desk.toast_soon(r["text"])
             self._ask(f"كان موعده {extras.clock(r['due'])}", r["text"], {}, threading.Event(), "تذكير",
                       (("تم", True),), False)
         self.root.after(1000, self._watch_reminders)
@@ -560,6 +564,14 @@ class App:
     def _set_status(self, text: str) -> None:
         self.sheet.itemconfigure(self.status, text=rtl(text))
 
+    def _training(self, on: bool) -> None:
+        def apply():
+            self.listening = on
+            self._set_status("أسمعك الآن…" if on else self._idle())
+            self._draw_pill()
+
+        self._ui(apply)
+
     def _listened(self) -> None:
         self.listening = False
         self._set_status("يعمل…" if self.busy else self._idle())
@@ -591,7 +603,7 @@ class App:
         self._set_status(self._idle())
         if self.wake:
             self.log("note", "الميكروفون يعمل الآن باستمرار، والصوت يُعالج على جهازك فقط. قل الأمر في نفس الجملة، مثل: "
-                             "«يا معاون افتح الآلة الحاسبة»، وانتظر نحو 15 ثانية. هذا الوضع يستهلك المعالج كلما سمع كلامًا.")
+                             "«يا معاون افتح الآلة الحاسبة»، وانتظر نحو 5 ثوانٍ. هذا الوضع يستهلك المعالج كلما سمع كلامًا.")
         self._draw_pill()
 
     def _set_ask(self, key: str) -> None:

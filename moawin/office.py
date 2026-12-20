@@ -292,15 +292,19 @@ def cancel_appointment(words: str) -> str:
     return f"ألغيت موعد {hits[0]['title']} ({day_and_clock(hits[0]['at'])})."
 
 
+def calendar_url(at: float, title: str) -> str:
+    start = datetime.datetime.fromtimestamp(at)
+    dates = "/".join(f"{d:%Y%m%dT%H%M%S}" for d in (start, start + datetime.timedelta(hours=1)))
+    return "https://calendar.google.com/calendar/render?" + urllib.parse.urlencode(
+        {"action": "TEMPLATE", "text": title, "dates": dates})
+
+
 def _to_calendar(_screen) -> str:
     items = extras._load("appointments.json", [])
     if not items:
         return "سجل موعدًا أولًا."
     a = items[-1]
-    start = datetime.datetime.fromtimestamp(a["at"])
-    dates = "/".join(f"{d:%Y%m%dT%H%M%S}" for d in (start, start + datetime.timedelta(hours=1)))
-    q._show("https://calendar.google.com/calendar/render?" + urllib.parse.urlencode(
-        {"action": "TEMPLATE", "text": a["title"], "dates": dates}))
+    q._show(calendar_url(a["at"], a["title"]))
     return f"فتحت موعد {a['title']} في تقويم جوجل. راجعه واضغط حفظ."
 
 
