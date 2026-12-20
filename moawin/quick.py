@@ -649,6 +649,8 @@ _HEARD = {fold(w): w for w in ("الصوت", "السطوع", "الحاسبة", "
 
 def _mend(text: str) -> str:
     """Replace misheard command words by the nearest known one."""
+    text = re.sub(r"\b(و?اكتب)[.،:]\s+", r"\1 ", text)  # a pause after "write" comes back as a full stop
+    text = re.sub(r"\bوحسب(?=\s+\d)", "واحسب", text)  # "and compute" loses its first letter when spoken fast
     out = []
     for word in text.split(" "):
         bare = re.sub(r"\W", "", fold(word))
