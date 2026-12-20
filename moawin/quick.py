@@ -695,6 +695,7 @@ def _mend(text: str) -> str:
     """Replace misheard command words by the nearest known one."""
     text = re.sub(r"\b(و?اكتب)[.،:]\s+", r"\1 ", text)  # a pause after "write" comes back as a full stop
     text = re.sub(r"\bوحسب(?=\s+\d)", "واحسب", text)  # "and compute" loses its first letter when spoken fast
+    text = re.sub(r"\bوكتب(?=\s+\S)", "واكتب", text)  # and so does "and write"
     from . import train
 
     out, learned = [], {**_HEARD_AS, **train.fixes()}
@@ -750,6 +751,29 @@ def dialect(text: str) -> str:
     return text[:m.start()] + "بعد" + text[m.end():] if m else text
 
 
+# Short commands that do no harm when guessed wrong. Nothing here sends, closes, deletes, types or turns anything off.
+_SHORT = ("شكد الساعة", "كم البطارية", "ما التاريخ", "مواعيدي", "ما هي مواعيدي", "شنو مواعيدي", "مواعيد اليوم", "متابعاتي", "تذكيراتي",
+          "اقرأ ملاحظاتي", "روتيناتي", "ملخص الصباح", "جهات الاتصال", "مساعدة", "ارفع الصوت", "اخفض الصوت", "اكتم الصوت", "ارفع السطوع",
+          "اخفض السطوع", "أوقف الفيديو", "شغل الفيديو", "المقطع التالي", "المقطع السابق", "تبويب جديد", "حدث الصفحة", "الصفحة السابقة",
+          "ملء الشاشة", "كبر النافذة", "صغر كل النوافذ", "حدد الكل", "لخص الصفحة", "اقرأ هذه الصفحة", "اسكت", "أين أنا",
+          "التقط صورة للشاشة", "درب صوتي", "ابدأ الإملاء", "افتح ايميلاتي", "الايميلات الجديدة", "افتح يوتيوب", "افتح ويكيبيديا",
+          "افتح المفكرة", "افتح الحاسبة", "افتح الآلة الحاسبة", "افتح تقويم جوجل")
+
+
+def _nearest(text: str) -> str | None:
+    """A short command that sounds almost like this: 'روتي نتي' -> 'روتيناتي'. None when two are about as close."""
+    def bare(t):
+        return re.sub(r"[\W_]", "", fold(t))
+
+    said = bare(text)
+    if not 4 <= len(said) <= 20:
+        return None
+    score = sorted(((difflib.SequenceMatcher(None, said, bare(t)).ratio(), t) for t in _SHORT), reverse=True)
+    best = score[0]
+    rival = next((n for n, t in score[1:] if [x.label for x in _plan(t, 0) or []] != [x.label for x in _plan(best[1], 0) or []]), 0)
+    return best[1] if best[0] >= 0.8 and best[0] - rival >= 0.06 else None
+
+
 def plan(text: str, depth: int = 0) -> list[Step] | None:
     """The steps for a request; when it is not understood, try again in other wordings."""
     steps = _plan(text, depth)
@@ -762,6 +786,9 @@ def plan(text: str, depth: int = 0) -> list[Step] | None:
                 steps = _plan(other, depth)
                 if steps:
                     break
+        near = None if steps else _nearest(raw)
+        if near:
+            steps = _plan(near, depth) or _plan(dialect(near), depth)
     return steps
 
 
