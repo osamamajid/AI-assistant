@@ -97,10 +97,22 @@ def _send_message(screen) -> str:
 # ---- dictation -------------------------------------------------------
 _DICTATE = re.compile(rf"(?:{A('ابدأ', 'ابداع', 'ابدأت', 'اكتب', 'شغل', 'افتح', 'start')}\s+)?{A('الإملاء', 'إملاء', 'إملاء طويل', 'اكتب ما أقول', 'اكتب ما اقوله', 'اكتب كلامي', 'اكتب اللي اكوله', 'اكتب الي اكوله', 'dictation')}"
                       rf"(?:\s+{A('في', 'على', 'ب', 'in')}\s*({A('وورد', 'الوورد', 'word')}))?")
-_FINISH = re.compile(rf"(?:^|\s)(?:{A('انتهى الإملاء', 'أوقف الإملاء', 'انهي الإملاء', 'إنهاء الإملاء', 'نهاية الإملاء', 'توقف عن الكتابة', 'خلص الإملاء', 'stop dictation')})$")
+_FINISH = re.compile(rf"(?:^|\s)(?:{A('انتهى الإملاء', 'أوقف الإملاء', 'انهي الإملاء', 'إنهاء الإملاء', 'نهاية الإملاء', 'توقف عن الكتابة', 'توقف عن كتابة', 'خلص الإملاء', 'stop dictation')})$")
 _MARKS = [(re.compile(rf"\s*(?<!\w)(?:{A(*said)}){_END}[.،,]?"), mark) for said, mark in (
     (("سطر جديد", "فقرة جديدة", "new line"), "\n"), (("علامة استفهام", "question mark"), "؟"), (("علامة تعجب",), "!"),
     (("نقطتان", "نقطتين"), ":"), (("فاصلة", "comma"), "،"), (("ضع نقطة", "نقطة", "full stop"), "."))]
+
+
+def _finish(heard: str) -> int | None:
+    """Where the words that end dictation start. The recognizer often returns the last one as الإملام or الإملاع."""
+    plain = q.fold(heard).rstrip(" .!؟?،")
+    if m := _FINISH.search(plain):
+        return m.start()
+    near = lambda a, b, least: difflib.SequenceMatcher(None, a, q.fold(b)).ratio() >= least
+    if (m := re.search(r"(?:^|\s)(\w+)\s+(\w+)$", plain)) and near(m[2], "الإملاء", 0.7) and any(
+            near(m[1], verb, 0.75) for verb in ("انتهى", "أوقف", "إنهاء", "نهاية", "خلص")):
+        return m.start()
+    return None
 
 
 # The app puts its own versions of these here
@@ -143,9 +155,9 @@ def _dictate(screen, new_word: bool) -> str:
     listening(True)
     try:
         for heard in voice.dictation(stopped):
-            end = _FINISH.search(q.fold(heard).rstrip(" .!؟?،"))
-            if end:
-                heard, finished = heard[:end.start()], True
+            end = _finish(heard)
+            if end is not None:
+                heard, finished = heard[:end], True
             text = punctuate(heard).strip(" ")
             if text.strip():
                 if focus.WIN and focus.current()[0] != hwnd:
