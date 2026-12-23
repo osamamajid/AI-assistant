@@ -52,8 +52,15 @@ def _transcribe(audio, language: str, hint: str | None) -> list:
     seconds = len(audio) / 16000
     _window.size = int(min(30, max(10, seconds + 3))) * 100
     try:
-        return list(_model().transcribe(audio, language=language, condition_on_previous_text=False, without_timestamps=True,
-                                        initial_prompt=hint)[0])
+        if language == "ar":
+            return list(_model().transcribe(audio, language="ar", condition_on_previous_text=False,
+                                            without_timestamps=True, initial_prompt=hint)[0])
+        # Another voice language is chosen, but people speak Arabic too: forcing English turned Arabic into an
+        # English translation, so "يا معاون" was never heard. Find the spoken language first.
+        segments, info = _model().transcribe(audio, condition_on_previous_text=False, without_timestamps=True)
+        if info.language == "ar":
+            return _transcribe(audio, "ar", ARABIC_HINT if hint is None else hint)
+        return list(segments)
     finally:
         _window.size = 3000
 
@@ -301,7 +308,7 @@ def watch(language, muted, stopped, called) -> None:
     """Wait for the assistant's name until stopped(). called(rest) gets the words after it. Audio stays on this PC."""
     for audio in _utterances(muted, stopped):
         lang = language().split("-")[0]
-        segments = _transcribe(audio, lang, "يا معاون." if lang == "ar" else None)
+        segments = _transcribe(audio, lang, "يا معاون.")
         # drop what was guessed from noise
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0)
         rest = after_wake(text)
