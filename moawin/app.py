@@ -1,14 +1,16 @@
 """Moawin's desktop UI: a floating frosted-glass pill, with a panel for chat and settings."""
 from __future__ import annotations
 
+import math
 import os
 import re
+import time
 import sys
 import threading
 import tkinter as tk
 import webbrowser
 
-from PIL import ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from . import desk, extras, focus, glass, secret, speech, talk, train, voice
 from .agent import MODEL, Agent, Callbacks
@@ -47,6 +49,8 @@ BUTTONS = ("settings", "stop", "mic", "chat")
 PILL_H = SLOT * len(BUTTONS) + PAD * 2
 PANEL_W, PANEL_H, GAP = 372, 500, 14
 REFRESH_MS = 4000  # how often the glass re-reads what is behind it
+FRAME_MS = 50  # animation: 20 frames a second, only while listening, understanding or working
+GLOW = {"listen": (255, 217, 160), "think": (255, 236, 205), "work": (201, 216, 182)}
 
 
 def _shape(win) -> None:
@@ -79,7 +83,8 @@ class App:
         self.lang = "ar-SA"
         self.ask_all = False
         self.view: str | None = None  # None | chat | settings
-        self.busy = self.listening = False
+        self.busy = self.listening = self.thinking = self.checking = False
+        self._animating = False
         self.hover: str | None = None
         self.last_window = 0
         self.can_listen = voice.available()
@@ -115,6 +120,8 @@ class App:
         self._watch_reminders()
         self._hotkey()
         self._start_wake()
+        if self.can_listen and voice.backend() == "whisper":  # ready before the first command, not loaded during it
+            self.root.after(2500, lambda: threading.Thread(target=voice._model, daemon=True).start())
 
     # ---- engine ------------------------------------------------------
     def _make_agent(self):
@@ -196,11 +203,15 @@ class App:
         def work():
             try:
                 voice.watch(lambda: self.lang, lambda: self.listening or self.busy or speech.speaking(),
-                            lambda: run != self._wake_run, called)
+                            lambda: run != self._wake_run, called, lambda on: self._ui(self._checking, on))
             except Exception as e:
                 self.log("warn", f"توقفت كلمة التنبيه: {e}")
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _checking(self, on: bool) -> None:
+        self.checking = on
+        self._draw_pill()
 
     def _listen_after_wake(self) -> None:
         self.root.bell()
@@ -264,8 +275,65 @@ class App:
                 glass.disc(img, cx, cy, 30, 1.0 if active else 0.45)
             off = (name == "stop" and not self.busy) or (name == "mic" and not self.can_listen)
             glass.icon(img, name, cx, cy, 28, 0.38 if off else 1.0)
+        self._pill_still = img
+        self._show_frame()
+        if self._phase() and not self._animating:
+            self._animating = True
+            self.root.after(FRAME_MS, self._animate)
+
+    # ---- animation: what Moawin is doing, seen at a glance --------------
+    def _phase(self) -> str | None:
+        if self.listening:
+            return "think" if self.thinking else "listen"
+        if self.busy:
+            return "work"
+        return "think" if self.checking else None
+
+    def _animate(self) -> None:
+        if not self._phase():
+            self._animating = False
+            self._show_frame()
+            return
+        self._show_frame()
+        self.root.after(FRAME_MS, self._animate)
+
+    def _show_frame(self) -> None:
+        phase, img = self._phase(), self._pill_still
+        if phase:
+            img = img.copy()
+            self._draw_motion(img, phase, time.monotonic())
         self._pill_photo = ImageTk.PhotoImage(img)
         self.pill.itemconfigure(self.pill_item, image=self._pill_photo)
+
+    def _draw_motion(self, img, phase: str, t: float) -> None:
+        """Listening: rings that breathe out and swell with your voice. Understanding or working: a turning arc."""
+        k = 2  # drawn at double size, then shrunk, for smooth edges
+        slot = BUTTONS.index("stop" if phase == "work" else "mic")
+        cx, cy = PILL_W / 2 * k, (PAD + SLOT * slot + SLOT / 2) * k
+        layer = Image.new("RGBA", (PILL_W * k, int(SLOT * k)), (0, 0, 0, 0))
+        top = (PAD + SLOT * slot) * k
+        cy -= top
+        d = ImageDraw.Draw(layer)
+        color = GLOW[phase]
+        if phase == "listen":
+            for n in range(2):
+                f = (t * 0.9 + n / 2) % 1  # each ring grows and fades, half a beat apart
+                rad = (31 + 7 * f) * k
+                d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=color + (int(170 * (1 - f)),), width=2 * k)
+            voice_level = min(1.0, max(0.0, (voice.LEVEL - 0.003) / 0.04)) ** 0.6
+            rad = (30 + 6 * voice_level) * k
+            d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=color + (int(120 + 135 * voice_level),),
+                      width=int((2 + 2 * voice_level) * k))
+        else:
+            rad, turn = 33 * k, (t * (300 if phase == "think" else 220)) % 360
+            d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=color + (45,), width=3 * k)
+            for i in range(10):  # a tail that fades behind the head
+                d.arc((cx - rad, cy - rad, cx + rad, cy + rad), turn - i * 9 - 10, turn - i * 9,
+                      fill=color + (int(255 * (1 - i / 10)),), width=3 * k)
+        layer = layer.resize((PILL_W, int(SLOT)), Image.LANCZOS)
+        box = (0, int(PAD + SLOT * slot))
+        base = img.crop(box + (PILL_W, box[1] + int(SLOT))).convert("RGBA")
+        img.paste(Image.alpha_composite(base, layer).convert(img.mode), box)
 
     def _button_at(self, y: int) -> str | None:
         i = (y - PAD) // SLOT
@@ -549,7 +617,7 @@ class App:
         def work():
             try:
                 self._ui(self._set_status, "أسمعك الآن…")
-                text = voice.listen(self.lang, lambda: self._ui(self._set_status, "أفهم الكلام…"))
+                text = voice.listen(self.lang, lambda: self._ui(self._understanding))
                 if text:
                     self._ui(self.submit, text)
                 else:
@@ -560,6 +628,11 @@ class App:
                 self._ui(self._listened)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _understanding(self) -> None:
+        self.thinking = True
+        self._set_status("أفهم الكلام…")
+        self._draw_pill()
 
     def _set_status(self, text: str) -> None:
         self.sheet.itemconfigure(self.status, text=rtl(text))
@@ -573,7 +646,8 @@ class App:
         self._ui(apply)
 
     def _listened(self) -> None:
-        self.listening = False
+        self.listening = self.thinking = False
+        self._draw_pill()
         self._set_status("يعمل…" if self.busy else self._idle())
 
     def _idle(self) -> str:

@@ -53,11 +53,12 @@ def _transcribe(audio, language: str, hint: str | None) -> list:
     _window.size = int(min(30, max(10, seconds + 3))) * 100
     try:
         if language == "ar":
-            return list(_model().transcribe(audio, language="ar", condition_on_previous_text=False,
+            # beam_size=1: measured on 24 spoken commands, as accurate as the default 5 and 0.8 s faster
+            return list(_model().transcribe(audio, language="ar", beam_size=1, condition_on_previous_text=False,
                                             without_timestamps=True, initial_prompt=hint)[0])
         # Another voice language is chosen, but people speak Arabic too: forcing English turned Arabic into an
         # English translation, so "يا معاون" was never heard. Find the spoken language first.
-        segments, info = _model().transcribe(audio, condition_on_previous_text=False, without_timestamps=True)
+        segments, info = _model().transcribe(audio, beam_size=1, condition_on_previous_text=False, without_timestamps=True)
         if info.language == "ar":
             return _transcribe(audio, "ar", ARABIC_HINT if hint is None else hint)
         return list(segments)
@@ -103,10 +104,15 @@ def _without_hum(audio, rate: int = 16000):
     return np.fft.irfft(np.fft.rfft(audio) * np.clip((freq - 72) / 48, 0, 1), len(audio)).astype("float32")
 
 
+LEVEL = 0.0  # loudness of the last tenth of a second heard; the window's rings follow it
+
+
 def _level(block) -> float:
     import numpy as np
 
-    return float(np.sqrt(np.mean(_without_hum(block[:, 0]) ** 2)))
+    global LEVEL
+    LEVEL = float(np.sqrt(np.mean(_without_hum(block[:, 0]) ** 2)))
+    return LEVEL
 
 
 def _louder(audio):
@@ -118,7 +124,7 @@ def _louder(audio):
     return np.clip(audio * min(40.0, max(1.0, 0.4 / max(peak, 1e-6))), -1, 1).astype("float32")
 
 
-def _record(max_seconds: float = 20, silence_after: float = 1.2, rate: int = 16000):
+def _record(max_seconds: float = 20, silence_after: float = 0.9, rate: int = 16000):
     """Record until the speaker pauses. Returns float32 mono audio."""
     import numpy as np
     import sounddevice as sd
@@ -304,11 +310,18 @@ def _utterances(muted, stopped, rate: int = 16000):
             yield _louder(np.concatenate(chunks)[:, 0])
 
 
-def watch(language, muted, stopped, called) -> None:
-    """Wait for the assistant's name until stopped(). called(rest) gets the words after it. Audio stays on this PC."""
+def watch(language, muted, stopped, called, checking=lambda on: None) -> None:
+    """Wait for the assistant's name until stopped(). called(rest) gets the words after it. Audio stays on this PC.
+
+    checking(True) while a heard sentence is being understood, so the window can show it was heard.
+    """
     for audio in _utterances(muted, stopped):
         lang = language().split("-")[0]
-        segments = _transcribe(audio, lang, "يا معاون.")
+        checking(True)
+        try:
+            segments = _transcribe(audio, lang, "يا معاون.")
+        finally:
+            checking(False)
         # drop what was guessed from noise
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0)
         rest = after_wake(text)

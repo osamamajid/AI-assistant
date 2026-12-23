@@ -23,7 +23,7 @@ from typing import Callable
 
 from . import extras, focus
 
-_FOLD = str.maketrans("أإآٱةى٠١٢٣٤٥٦٧٨٩٪", "اااا" + "هي" + "0123456789%")
+_FOLD = str.maketrans("أإآٱةى٠١٢٣٤٥٦٧٨٩٪چگڤپ", "اااا" + "هي" + "0123456789%" + "جكفب")  # and Iraqi letters
 
 
 def clean(text: str) -> str:
@@ -425,6 +425,8 @@ _SAY = {  # whole phrase -> (label, what to run, name for the approval rules)
         ("خفض السطوع", lambda: extras.brightness(-20), "brightness"),
     _any("اقفل الشاشة", "قفل الشاشة", "اقفل الكمبيوتر", "اقفل الجهاز", "lock the screen", "lock screen"):
         ("قفل الشاشة", extras.lock, "lock"),
+    _any("أطفئ الشاشة", "اطفي الشاشة", "اطفئ الشاشة", "طفي الشاشة", "طفيلي الشاشة", "turn off the screen", "screen off"):
+        ("إطفاء الشاشة (تعود بتحريك الفأرة)", extras.screen_off, "screen"),
     _any("أطفئ الكمبيوتر", "اطفي الكمبيوتر", "اطفئ الجهاز", "اطفي الجهاز", "أوقف تشغيل الكمبيوتر", "اطفئ الحاسبة",
          "اطفي الحاسبة", "shut down", "shutdown"):
         ("إطفاء الكمبيوتر الآن", lambda: extras.power(False), "power"),
@@ -499,8 +501,23 @@ def _clock_time(s: str) -> tuple[float, int] | None:
     return min(t for t in times if t > now).timestamp(), m.end()
 
 
+def _hour_digits(raw: str) -> str:
+    """'الساعة ثمانية' -> 'الساعة 8', as people say the hour in words."""
+    def digit(m):
+        n = _NUM.get(fold(m.group(2)))
+        return f"{m.group(1)}{n}" if n and n <= 12 else m.group(0)
+
+    words = "|".join(sorted((w for w in _NUM if w), key=len, reverse=True))
+    out, at = [], 0
+    for m in re.finditer(rf"((?:^|\s)(?:ال)?ساع[ةه]\s+)({words})(?!\S)", fold(raw)):  # same length: keep raw's spelling
+        out += [raw[at:m.start(2)], digit(m)[len(m.group(1)):]]
+        at = m.end()
+    return "".join(out) + raw[at:]
+
+
 def _reminder(raw: str) -> Step | None:
     """What follows 'ذكرني': a time then the text, or the text then a time."""
+    raw = _hour_digits(raw)
     s = fold(raw)
     due = text = None
     for m in re.finditer(rf"(?:^|\s)(?:{_AFTER}\s+|(?={_any('الساعة', 'على الساعة', 'at')}\s*\d))", s):
@@ -727,6 +744,7 @@ _DIALECT = [(re.compile(rf"(^|\s(?:{_any('ثم', 'بعدين', 'وبعدين')})
     "دورلي|دور لي|دورلي على|دور لي على|دورلي عن|تدور|تدور على|تدورلي على|تبحث عن|ابحثلي عن": "ابحث عن",
     "شغللي|شغلي|تشغل|تشغللي": "شغل", "تسوي|تسويلي|تسوي لي|اعمللي|تعمل لي|تنشئ": "انشئ",
     "دزلي|دز|تدز|طرش|ترسل|ترسللي": "ارسل", "تذكرني|ذكريني": "ذكرني", "ضيف|ضيفلي|تضيف|ضيف لي": "اضف",
+    "شلون الجو|شلون الطقس|الجو شلون|شنو الجو|شكو جو|شكد الحرارة|شكد درجة الحرارة|كيف الجو|كيف الطقس": "ابحث عن الطقس اليوم",
     "سجللي|تسجل|تسجللي": "سجل", "صورلي الشاشة|صور لي الشاشة|تصور الشاشة": "صور الشاشة",
     "عليلي الصوت|علي صوت|ارفعلي الصوت|ترفع الصوت": "ارفع الصوت",
     "نصي الصوت|نصيلي الصوت|نصي صوت|وطيلي الصوت|تنصي الصوت": "اخفض الصوت",
@@ -776,6 +794,9 @@ def _nearest(text: str) -> str | None:
 
 def plan(text: str, depth: int = 0) -> list[Step] | None:
     """The steps for a request; when it is not understood, try again in other wordings."""
+    if not depth:  # "اكتبلي بالوورد تقرير": write in Word, not where the cursor is
+        text = re.sub(r"^(?:اكتب|اكتبلي|كتبلي|اكتب لي)\s+(?:ب|في\s*|على\s+)ال?(?:وورد|ورد)\s+(?=\S)", "افتح وورد واكتب ",
+                      clean(text))
     steps = _plan(text, depth)
     if steps is None and not depth:
         raw = clean(text)

@@ -265,6 +265,13 @@ def lock() -> None:
     ctypes.windll.user32.LockWorkStation()
 
 
+def screen_off() -> None:
+    """Turn the display off; moving the mouse or a key brings it back. Nothing is closed or locked."""
+    import ctypes
+
+    ctypes.windll.user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)  # broadcast: monitor power off
+
+
 def power(restart: bool) -> None:
     # No delay: with one, Windows force-closes programs and unsaved work is lost
     subprocess.run(["shutdown", "/r" if restart else "/s", "/t", "0"], creationflags=_HIDE)
