@@ -1,0 +1,5 @@
+ok   speech: Open the calculator.
+ok   commands: ['فتح الآلة الحاسبة', 'حساب 15 ضرب 24']
+ok   window: (372, 500)
+ok   claude: 2.25.0
+ok   new files: [1927, 6009, 1668]
